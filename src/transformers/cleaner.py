@@ -110,8 +110,6 @@ class MovieDataCleaner:
             df.loc[:, "cinemascore"] = (
                 df.loc[:, "cinemascore"].astype("string").str.strip().str.upper()
             )
-        if "budget_tie" in df.columns:
-            df.loc[:, "budget_tie"] = df.loc[:, "budget_tie"].astype("string").str.strip()
         return df
 
     def _normalize_true_friday(self, df: pd.DataFrame) -> pd.DataFrame:
