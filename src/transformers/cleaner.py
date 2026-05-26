@@ -5,6 +5,34 @@ import logging
 import pandas as pd
 
 
+BUDGET_LOW_THRESHOLD = 50_000_000
+BUDGET_MID_THRESHOLD = 100_000_000
+_BUDGET_EPSILON = 1e-9
+BUDGET_BINS = [
+    float("-inf"),
+    BUDGET_LOW_THRESHOLD,
+    BUDGET_MID_THRESHOLD + _BUDGET_EPSILON,
+    float("inf"),
+]
+BUDGET_LABELS = ["Low", "Mid", "High"]
+
+
+def categorize_budget(df: pd.DataFrame, col_name: str) -> pd.DataFrame:
+    categorized = df.copy()
+    if categorized.empty or col_name not in categorized.columns:
+        return categorized
+
+    budget_values = pd.to_numeric(categorized.loc[:, col_name], errors="coerce")
+    categorized.loc[:, "budget_tier"] = pd.cut(
+        budget_values,
+        bins=BUDGET_BINS,
+        labels=BUDGET_LABELS,
+        include_lowest=True,
+        right=False,
+    ).astype("string")
+    return categorized
+
+
 class MovieDataCleaner:
     def __init__(
         self,
@@ -99,13 +127,16 @@ class MovieDataCleaner:
             return df
 
         parsed_dates = df.loc[:, target_columns].apply(pd.to_datetime, errors="coerce")
-        standardized = parsed_dates.apply(lambda col: col.dt.strftime("%Y-%m-%d"))
-        df.loc[:, target_columns] = standardized.where(parsed_dates.notna(), pd.NA)
+        df.loc[:, target_columns] = parsed_dates
         return df
 
     def _normalize_known_text_fields(self, df: pd.DataFrame) -> pd.DataFrame:
+        if "title" in df.columns:
+            df.loc[:, "title"] = df.loc[:, "title"].astype("string").str.strip()
         if "genre" in df.columns:
             df.loc[:, "genre"] = df.loc[:, "genre"].astype("string").str.strip()
+        if "budget_tier" in df.columns:
+            df.loc[:, "budget_tier"] = df.loc[:, "budget_tier"].astype("string").str.strip()
         if "cinemascore" in df.columns:
             df.loc[:, "cinemascore"] = (
                 df.loc[:, "cinemascore"].astype("string").str.strip().str.upper()

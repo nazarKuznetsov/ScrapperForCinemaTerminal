@@ -8,12 +8,41 @@ from bs4 import BeautifulSoup
 from requests import Response
 
 from src.extractors.base_scraper import BaseScraper
-from src.transformers.cleaner import MovieDataCleaner
+from src.transformers.cleaner import MovieDataCleaner, categorize_budget
 
 
 class TheNumbersScraper(BaseScraper):
     OFFSET_STEP = 100
     FIRST_OFFSET = 1
+    TARGET_COLUMNS = [
+        "title",
+        "release_date",
+        "budget_tier",
+        "domestic_gross",
+        "worldwide_gross",
+        "thursday_preview",
+        "true_friday",
+        "friday_gross",
+        "saturday_gross",
+        "sunday_gross",
+        "opening_weekend_total",
+        "rt_audience",
+        "cinemascore",
+        "cs_val",
+        "is_long_weekend",
+    ]
+    SCHEMA_PLACEHOLDERS = [
+        "thursday_preview",
+        "true_friday",
+        "friday_gross",
+        "saturday_gross",
+        "sunday_gross",
+        "opening_weekend_total",
+        "rt_audience",
+        "cinemascore",
+        "cs_val",
+        "is_long_weekend",
+    ]
 
     def __init__(
         self,
@@ -27,7 +56,16 @@ class TheNumbersScraper(BaseScraper):
             backoff_factor=backoff_factor,
         )
         self.cleaner = MovieDataCleaner(
-            currency_columns=["budget_tie", "domestic_gross", "worldwide_gross"],
+            currency_columns=[
+                "production_budget",
+                "domestic_gross",
+                "worldwide_gross",
+                "thursday_preview",
+                "friday_gross",
+                "saturday_gross",
+                "sunday_gross",
+                "opening_weekend_total",
+            ],
             date_columns=["release_date"],
         )
 
@@ -140,9 +178,9 @@ class TheNumbersScraper(BaseScraper):
             columns={
                 "Release Date": "release_date",
                 "ReleaseDate": "release_date",
-                "Movie": "movie_title",
-                "Production Budget": "budget_tie",
-                "ProductionBudget": "budget_tie",
+                "Movie": "title",
+                "Production Budget": "production_budget",
+                "ProductionBudget": "production_budget",
                 "Domestic Gross": "domestic_gross",
                 "DomesticGross": "domestic_gross",
                 "Worldwide Gross": "worldwide_gross",
@@ -151,24 +189,26 @@ class TheNumbersScraper(BaseScraper):
             }
         )
 
-        target_columns = [
+        source_columns = [
+            "title",
             "release_date",
-            "movie_title",
-            "budget_tie",
+            "production_budget",
             "domestic_gross",
             "worldwide_gross",
         ]
-        transformed = transformed.loc[:, transformed.columns.intersection(target_columns)]
-
-        if "movie_title" in transformed.columns:
-            transformed.loc[:, ["movie_title"]] = transformed.loc[:, ["movie_title"]].apply(
-                lambda col: col.astype("string").str.strip()
-            )
-
-        if "release_date" in transformed.columns:
-            transformed.loc[:, "release_date"] = pd.to_datetime(
-                transformed.loc[:, "release_date"], errors="coerce"
-            )
-
+        transformed = transformed.loc[:, transformed.columns.intersection(source_columns)]
+        transformed = transformed.reindex(columns=source_columns + self.SCHEMA_PLACEHOLDERS)
         transformed = self.cleaner.clean(transformed)
+        transformed = categorize_budget(transformed, "production_budget")
+
+        if "production_budget" in transformed.columns:
+            transformed = transformed.drop(columns=["production_budget"])
+
+        transformed = transformed.reindex(columns=self.TARGET_COLUMNS)
+        transformed.loc[:, ["title", "budget_tier", "cinemascore"]] = transformed.loc[
+            :, ["title", "budget_tier", "cinemascore"]
+        ].apply(lambda col: col.astype("string"))
+        transformed.loc[:, "release_date"] = pd.to_datetime(
+            transformed.loc[:, "release_date"], errors="coerce"
+        )
         return transformed
