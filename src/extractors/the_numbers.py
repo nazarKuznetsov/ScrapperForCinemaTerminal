@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import random
 import re
+import time
 from io import StringIO
 from urllib.parse import urljoin
 
@@ -215,6 +217,166 @@ class TheNumbersScraper(BaseScraper):
                 return table
 
         return tables[0]
+
+    def _fetch_movie_daily_gross(self, url: str) -> dict:
+        result = {
+            "source_url": url,
+            "thursday_preview": pd.NA,
+            "friday_gross": pd.NA,
+            "saturday_gross": pd.NA,
+            "sunday_gross": pd.NA,
+            "opening_weekend_total": pd.NA,
+        }
+
+        if not isinstance(url, str) or not url.strip():
+            return result
+
+        full_url = urljoin(self.BASE_SITE_URL, url.strip())
+
+        try:
+            time.sleep(random.uniform(1, 3))
+            response = self.get(full_url)
+            if response is None:
+                return result
+
+            soup = BeautifulSoup(response.text, "html.parser")
+            tables = soup.find_all("table")
+            if not tables:
+                return result
+
+            daily_table: Tag | None = None
+            for table in tables:
+                headers = pd.Index([th.get_text(" ", strip=True) for th in table.find_all("th")])
+                if headers.empty:
+                    continue
+                normalized_headers = headers.str.replace(r"\s+", "", regex=True).str.lower()
+                if normalized_headers.str.contains("date").any() and normalized_headers.str.contains(
+                    "gross"
+                ).any():
+                    daily_table = table
+                    break
+
+            if daily_table is None:
+                return result
+
+            daily_df = pd.read_html(StringIO(str(daily_table)))[0]
+            daily_df = self._normalize_columns(daily_df)
+            column_index = pd.Index(daily_df.columns.astype(str))
+            normalized_columns = column_index.str.replace(r"\s+", "", regex=True).str.lower()
+
+            date_candidates = column_index[normalized_columns.str.contains("date")]
+            gross_candidates = column_index[normalized_columns.str.contains("gross")]
+            if len(date_candidates) == 0 or len(gross_candidates) == 0:
+                return result
+
+            normalized_daily_df = daily_df.loc[:, [date_candidates[0], gross_candidates[0]]].copy()
+            normalized_daily_df.columns = ["date", "gross"]
+            normalized_daily_df.loc[:, "date"] = pd.to_datetime(
+                normalized_daily_df.loc[:, "date"], errors="coerce"
+            )
+            normalized_daily_df.loc[:, "gross"] = pd.to_numeric(
+                normalized_daily_df.loc[:, "gross"]
+                .astype("string")
+                .replace({r"[$,]": "", r"\s+": ""}, regex=True)
+                .replace("", pd.NA),
+                errors="coerce",
+            )
+            normalized_daily_df = normalized_daily_df.dropna(subset=["date"]).sort_values(
+                by="date", ascending=True
+            )
+            if normalized_daily_df.empty:
+                return result
+
+            first_days = normalized_daily_df.head(5).copy()
+            first_days.loc[:, "weekday"] = first_days.loc[:, "date"].dt.day_name()
+
+            weekday_map = {
+                "Thursday": "thursday_preview",
+                "Friday": "friday_gross",
+                "Saturday": "saturday_gross",
+                "Sunday": "sunday_gross",
+            }
+            for weekday, column_name in weekday_map.items():
+                day_values = first_days.loc[first_days.loc[:, "weekday"] == weekday, "gross"]
+                if not day_values.empty:
+                    result[column_name] = day_values.iloc[0]
+
+            weekend_values = pd.Series(
+                [result["friday_gross"], result["saturday_gross"], result["sunday_gross"]],
+                dtype="Float64",
+            )
+            if weekend_values.notna().any():
+                result["opening_weekend_total"] = weekend_values.sum(min_count=1)
+
+            return result
+        except Exception as exc:
+            self.logger.error("Failed to fetch Daily Box Office for %s: %s", full_url, exc)
+            return result
+
+    def enrich_with_daily_gross(self, df: pd.DataFrame) -> pd.DataFrame:
+        if df.empty or "source_url" not in df.columns:
+            self.logger.info("Input DataFrame has no source_url data for daily enrichment.")
+            return df
+
+        enriched = df.copy()
+        unique_urls = (
+            enriched.loc[:, "source_url"]
+            .dropna()
+            .astype("string")
+            .str.strip()
+            .replace("", pd.NA)
+            .dropna()
+            .drop_duplicates()
+            .tolist()
+        )
+
+        if not unique_urls:
+            self.logger.info("No valid source_url values found for enrichment.")
+            return enriched
+
+        total_urls = len(unique_urls)
+        gross_records: list[dict] = []
+        for index, source_url in enumerate(unique_urls, start=1):
+            self.logger.info("Fetching data for %s/%s movies...", index, total_urls)
+            gross_records.append(self._fetch_movie_daily_gross(source_url))
+
+        gross_df = pd.DataFrame(gross_records)
+        if gross_df.empty:
+            self.logger.info("Daily gross enrichment returned no rows.")
+            return enriched
+
+        gross_df = gross_df.drop_duplicates(subset=["source_url"], keep="last")
+        enrich_columns = [
+            "source_url",
+            "thursday_preview",
+            "friday_gross",
+            "saturday_gross",
+            "sunday_gross",
+            "opening_weekend_total",
+        ]
+        gross_df = gross_df.reindex(columns=enrich_columns)
+
+        merged_df = enriched.merge(gross_df, on="source_url", how="left", suffixes=("", "_daily"))
+
+        updatable_columns = [
+            "thursday_preview",
+            "friday_gross",
+            "saturday_gross",
+            "sunday_gross",
+            "opening_weekend_total",
+        ]
+        for column_name in updatable_columns:
+            daily_column = f"{column_name}_daily"
+            if daily_column in merged_df.columns:
+                merged_df.loc[:, column_name] = merged_df.loc[:, daily_column].combine_first(
+                    merged_df.loc[:, column_name]
+                )
+                merged_df = merged_df.drop(columns=[daily_column])
+
+        merged_df = calculate_true_friday(merged_df)
+        merged_df = apply_qa_filters(merged_df)
+
+        return merged_df.reindex(columns=self.TARGET_COLUMNS)
 
     def _build_page_url(self, base_url: str, page_index: int) -> str:
         if page_index == 0:
