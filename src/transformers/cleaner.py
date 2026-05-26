@@ -5,7 +5,7 @@ import logging
 import pandas as pd
 
 
-BUDGET_LOW_THRESHOLD = 50_000_000
+BUDGET_LOW_THRESHOLD = 30_000_000
 BUDGET_MID_THRESHOLD = 100_000_000
 _BUDGET_EPSILON = 1e-9
 BUDGET_BINS = [
@@ -33,6 +33,49 @@ def categorize_budget(df: pd.DataFrame, col_name: str) -> pd.DataFrame:
     return categorized
 
 
+def calculate_true_friday(df: pd.DataFrame) -> pd.DataFrame:
+    calculated = df.copy()
+    required_columns = {"friday_gross", "thursday_preview"}
+    if calculated.empty or not required_columns.issubset(calculated.columns):
+        return calculated
+
+    friday_gross = pd.to_numeric(calculated.loc[:, "friday_gross"], errors="coerce")
+    thursday_preview = pd.to_numeric(calculated.loc[:, "thursday_preview"], errors="coerce")
+    can_calculate = friday_gross.notna() & thursday_preview.notna()
+
+    existing_true_friday = (
+        pd.to_numeric(calculated.loc[:, "true_friday"], errors="coerce")
+        if "true_friday" in calculated.columns
+        else pd.Series(pd.NA, index=calculated.index, dtype="Float64")
+    )
+    calculated.loc[:, "true_friday"] = (friday_gross - thursday_preview).where(
+        can_calculate, existing_true_friday
+    )
+    return calculated
+
+
+def apply_qa_filters(df: pd.DataFrame) -> pd.DataFrame:
+    filtered = df.copy()
+    required_columns = {"opening_weekend_total", "true_friday", "saturday_gross"}
+    if filtered.empty or not required_columns.issubset(filtered.columns):
+        return filtered
+
+    opening_weekend_total = pd.to_numeric(filtered.loc[:, "opening_weekend_total"], errors="coerce")
+    true_friday = pd.to_numeric(filtered.loc[:, "true_friday"], errors="coerce")
+    saturday_gross = pd.to_numeric(filtered.loc[:, "saturday_gross"], errors="coerce")
+
+    all_checks_available = (
+        opening_weekend_total.notna() & true_friday.notna() & saturday_gross.notna()
+    )
+    qa_pass = (
+        opening_weekend_total.ge(5_000_000)
+        & true_friday.ge(0)
+        & saturday_gross.notna()
+    )
+    keep_mask = (~all_checks_available) | qa_pass
+    return filtered.loc[keep_mask].copy()
+
+
 class MovieDataCleaner:
     def __init__(
         self,
@@ -46,11 +89,12 @@ class MovieDataCleaner:
             currency_columns
             if currency_columns is not None
             else [
-                "budget",
-                "opening_weekend",
-                "domestic_gross",
-                "international_gross",
-                "worldwide_gross",
+                "production_budget",
+                "thursday_preview",
+                "friday_gross",
+                "saturday_gross",
+                "sunday_gross",
+                "opening_weekend_total",
             ]
         )
         self.integer_columns = pd.Index(integer_columns if integer_columns is not None else ["rt_audience"])
@@ -147,23 +191,5 @@ class MovieDataCleaner:
         if "true_friday" not in df.columns:
             return df
 
-        df.loc[:, "true_friday"] = (
-            df.loc[:, "true_friday"]
-            .astype("string")
-            .str.strip()
-            .str.lower()
-            .map(
-                {
-                    "true": True,
-                    "false": False,
-                    "yes": True,
-                    "no": False,
-                    "1": True,
-                    "0": False,
-                    "y": True,
-                    "n": False,
-                }
-            )
-            .astype("boolean")
-        )
+        df.loc[:, "true_friday"] = pd.to_numeric(df.loc[:, "true_friday"], errors="coerce")
         return df

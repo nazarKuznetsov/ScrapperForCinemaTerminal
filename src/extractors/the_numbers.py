@@ -8,7 +8,12 @@ from bs4 import BeautifulSoup
 from requests import Response
 
 from src.extractors.base_scraper import BaseScraper
-from src.transformers.cleaner import MovieDataCleaner, categorize_budget
+from src.transformers.cleaner import (
+    MovieDataCleaner,
+    apply_qa_filters,
+    calculate_true_friday,
+    categorize_budget,
+)
 
 
 class TheNumbersScraper(BaseScraper):
@@ -17,9 +22,8 @@ class TheNumbersScraper(BaseScraper):
     TARGET_COLUMNS = [
         "title",
         "release_date",
+        "genre",
         "budget_tier",
-        "domestic_gross",
-        "worldwide_gross",
         "thursday_preview",
         "true_friday",
         "friday_gross",
@@ -32,6 +36,7 @@ class TheNumbersScraper(BaseScraper):
         "is_long_weekend",
     ]
     SCHEMA_PLACEHOLDERS = [
+        "genre",
         "thursday_preview",
         "true_friday",
         "friday_gross",
@@ -58,8 +63,6 @@ class TheNumbersScraper(BaseScraper):
         self.cleaner = MovieDataCleaner(
             currency_columns=[
                 "production_budget",
-                "domestic_gross",
-                "worldwide_gross",
                 "thursday_preview",
                 "friday_gross",
                 "saturday_gross",
@@ -181,11 +184,6 @@ class TheNumbersScraper(BaseScraper):
                 "Movie": "title",
                 "Production Budget": "production_budget",
                 "ProductionBudget": "production_budget",
-                "Domestic Gross": "domestic_gross",
-                "DomesticGross": "domestic_gross",
-                "Worldwide Gross": "worldwide_gross",
-                "WorldwideGross": "worldwide_gross",
-                "Worldwide": "worldwide_gross",
             }
         )
 
@@ -193,20 +191,20 @@ class TheNumbersScraper(BaseScraper):
             "title",
             "release_date",
             "production_budget",
-            "domestic_gross",
-            "worldwide_gross",
         ]
         transformed = transformed.loc[:, transformed.columns.intersection(source_columns)]
         transformed = transformed.reindex(columns=source_columns + self.SCHEMA_PLACEHOLDERS)
         transformed = self.cleaner.clean(transformed)
         transformed = categorize_budget(transformed, "production_budget")
+        transformed = calculate_true_friday(transformed)
+        transformed = apply_qa_filters(transformed)
 
         if "production_budget" in transformed.columns:
             transformed = transformed.drop(columns=["production_budget"])
 
         transformed = transformed.reindex(columns=self.TARGET_COLUMNS)
-        transformed.loc[:, ["title", "budget_tier", "cinemascore"]] = transformed.loc[
-            :, ["title", "budget_tier", "cinemascore"]
+        transformed.loc[:, ["title", "genre", "budget_tier", "cinemascore"]] = transformed.loc[
+            :, ["title", "genre", "budget_tier", "cinemascore"]
         ].apply(lambda col: col.astype("string"))
         transformed.loc[:, "release_date"] = pd.to_datetime(
             transformed.loc[:, "release_date"], errors="coerce"
