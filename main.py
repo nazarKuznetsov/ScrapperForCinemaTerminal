@@ -1,9 +1,10 @@
 import logging
+import os
 
-import pandas as pd
+from dotenv import load_dotenv
 
+from src.extractors.the_numbers import TheNumbersScraper
 from src.loaders.supabase_client import SupabaseClient
-from src.transformers.cleaner import MovieDataCleaner
 
 
 def configure_logging() -> None:
@@ -13,20 +14,33 @@ def configure_logging() -> None:
     )
 
 
-def run_pipeline(raw_df: pd.DataFrame | None = None) -> None:
+def main() -> None:
+    load_dotenv()
+    configure_logging()
     logger = logging.getLogger("pipeline")
-    if raw_df is None or raw_df.empty:
-        logger.info("No input data received. Pipeline execution skipped.")
-        return
+    scraper = TheNumbersScraper()
 
-    cleaner = MovieDataCleaner()
-    cleaned_df = cleaner.clean(raw_df)
+    try:
+        base_url = os.getenv(
+            "THE_NUMBERS_BUDGETS_URL",
+            "https://www.the-numbers.com/movie/budgets/all",
+        )
+        logger.info("Starting extract from The Numbers: %s", base_url)
+        budgets_df = scraper.fetch_budgets(base_url=base_url, max_pages=1)
 
-    supabase_client = SupabaseClient()
-    inserted_rows = supabase_client.upsert_movies(cleaned_df)
-    logger.info("Pipeline execution completed. Upserted rows: %s", inserted_rows)
+        logger.info("Starting enrichment with daily grosses.")
+        final_df = scraper.enrich_with_daily_gross(budgets_df)
+        logger.info("Rows prepared for upload: %s", len(final_df))
+
+        supabase_client = SupabaseClient()
+        upserted_rows = supabase_client.upsert_movies(final_df)
+        logger.info("Pipeline completed successfully. Upserted rows: %s", upserted_rows)
+    except Exception as exc:
+        logger.error("Pipeline execution failed: %s", exc)
+        raise
+    finally:
+        scraper.close()
 
 
 if __name__ == "__main__":
-    configure_logging()
-    logging.getLogger("pipeline").info("ETL scaffold initialized.")
+    main()
