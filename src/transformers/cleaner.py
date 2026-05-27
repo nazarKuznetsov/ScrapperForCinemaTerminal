@@ -23,7 +23,7 @@ def categorize_budget(df: pd.DataFrame, col_name: str) -> pd.DataFrame:
         return categorized
 
     budget_values = pd.to_numeric(categorized.loc[:, col_name], errors="coerce")
-    categorized.loc[:, "budget_tier"] = pd.cut(
+    categorized["budget_tier"] = pd.cut(
         budget_values,
         bins=BUDGET_BINS,
         labels=BUDGET_LABELS,
@@ -48,7 +48,7 @@ def calculate_true_friday(df: pd.DataFrame) -> pd.DataFrame:
         if "true_friday" in calculated.columns
         else pd.Series(pd.NA, index=calculated.index, dtype="Float64")
     )
-    calculated.loc[:, "true_friday"] = (friday_gross - thursday_preview).where(
+    calculated["true_friday"] = (friday_gross - thursday_preview).where(
         can_calculate, existing_true_friday
     )
     return calculated
@@ -130,7 +130,8 @@ class MovieDataCleaner:
             .replace({r"[$,]": "", r"\s+": ""}, regex=True)
             .replace("", pd.NA)
         )
-        df.loc[:, target_columns] = numeric_strings.apply(pd.to_numeric, errors="coerce")
+        for column_name in target_columns:
+            df[column_name] = pd.to_numeric(numeric_strings[column_name], errors="coerce")
         return df
 
     def _convert_integer_columns(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -144,9 +145,12 @@ class MovieDataCleaner:
             .replace({r"[^\d\-]": ""}, regex=True)
             .replace("", pd.NA)
         )
-        df.loc[:, target_columns] = (
-            integer_strings.apply(pd.to_numeric, errors="coerce").round().astype("Int64")
-        )
+        for column_name in target_columns:
+            df[column_name] = (
+                pd.to_numeric(integer_strings[column_name], errors="coerce")
+                .round()
+                .astype("Int64")
+            )
         return df
 
     def _convert_float_columns(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -160,9 +164,10 @@ class MovieDataCleaner:
             .replace({r"[^0-9.\-]": ""}, regex=True)
             .replace("", pd.NA)
         )
-        df.loc[:, target_columns] = float_strings.apply(pd.to_numeric, errors="coerce").astype(
-            "Float64"
-        )
+        for column_name in target_columns:
+            df[column_name] = pd.to_numeric(float_strings[column_name], errors="coerce").astype(
+                "Float64"
+            )
         return df
 
     def _standardize_dates(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -171,18 +176,19 @@ class MovieDataCleaner:
             return df
 
         parsed_dates = df.loc[:, target_columns].apply(pd.to_datetime, errors="coerce")
-        df.loc[:, target_columns] = parsed_dates
+        for column_name in target_columns:
+            df[column_name] = parsed_dates[column_name]
         return df
 
     def _normalize_known_text_fields(self, df: pd.DataFrame) -> pd.DataFrame:
         if "title" in df.columns:
-            df.loc[:, "title"] = df.loc[:, "title"].astype("string").str.strip()
+            df["title"] = df.loc[:, "title"].astype("string").str.strip()
         if "genre" in df.columns:
-            df.loc[:, "genre"] = df.loc[:, "genre"].astype("string").str.strip()
+            df["genre"] = df.loc[:, "genre"].astype("string").str.strip()
         if "budget_tier" in df.columns:
-            df.loc[:, "budget_tier"] = df.loc[:, "budget_tier"].astype("string").str.strip()
+            df["budget_tier"] = df.loc[:, "budget_tier"].astype("string").str.strip()
         if "cinemascore" in df.columns:
-            df.loc[:, "cinemascore"] = (
+            df["cinemascore"] = (
                 df.loc[:, "cinemascore"].astype("string").str.strip().str.upper()
             )
         return df
@@ -191,5 +197,5 @@ class MovieDataCleaner:
         if "true_friday" not in df.columns:
             return df
 
-        df.loc[:, "true_friday"] = pd.to_numeric(df.loc[:, "true_friday"], errors="coerce")
+        df["true_friday"] = pd.to_numeric(df.loc[:, "true_friday"], errors="coerce")
         return df
