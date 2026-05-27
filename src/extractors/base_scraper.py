@@ -6,18 +6,10 @@ import time
 from abc import ABC, abstractmethod
 from typing import Any
 
+import cloudscraper
 import requests
 from bs4 import BeautifulSoup
 from requests import Response
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
-
-
-DEFAULT_USER_AGENTS = [
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-]
 
 
 class BaseScraper(ABC):
@@ -28,63 +20,16 @@ class BaseScraper(ABC):
         backoff_factor: float = 1.0,
         user_agents: list[str] | None = None,
     ) -> None:
+        _ = (max_retries, backoff_factor, user_agents)
         self.logger = logging.getLogger(self.__class__.__name__)
         self.timeout = timeout
-        self.user_agents = user_agents or DEFAULT_USER_AGENTS
-        self.session = requests.Session()
-        self.session.headers.update(
-            {
-                "User-Agent": random.choice(self.user_agents),
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.9",
-                "Accept-Encoding": "gzip, deflate, br",
-                "Connection": "keep-alive",
-                "Upgrade-Insecure-Requests": "1",
-                "Sec-Fetch-Dest": "document",
-                "Sec-Fetch-Mode": "navigate",
-                "Sec-Fetch-Site": "none",
-                "Sec-Fetch-User": "?1",
-                "Cache-Control": "max-age=0",
-                "Pragma": "no-cache",
+        self.session = cloudscraper.create_scraper(
+            browser={
+                "browser": "chrome",
+                "platform": "darwin",
+                "desktop": True,
             }
         )
-        self._setup_retry_strategy(max_retries=max_retries, backoff_factor=backoff_factor)
-
-    def _setup_retry_strategy(self, max_retries: int, backoff_factor: float) -> None:
-        retry_strategy = Retry(
-            total=max_retries,
-            connect=max_retries,
-            read=max_retries,
-            status=max_retries,
-            backoff_factor=backoff_factor,
-            status_forcelist=(429, 500, 502, 503, 504),
-            allowed_methods=frozenset(["GET"]),
-            raise_on_status=False,
-        )
-        adapter = HTTPAdapter(max_retries=retry_strategy)
-        self.session.mount("https://", adapter)
-        self.session.mount("http://", adapter)
-
-    def _build_headers(self, extra_headers: dict[str, str] | None = None) -> dict[str, str]:
-        headers = dict(self.session.headers)
-        headers.update(
-            {
-                "User-Agent": random.choice(self.user_agents),
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.9",
-                "Cache-Control": "no-cache",
-                "Pragma": "no-cache",
-                "Connection": "keep-alive",
-                "Upgrade-Insecure-Requests": "1",
-                "Sec-Fetch-Dest": "document",
-                "Sec-Fetch-Mode": "navigate",
-                "Sec-Fetch-Site": "none",
-                "Sec-Fetch-User": "?1",
-            }
-        )
-        if extra_headers:
-            headers.update(extra_headers)
-        return headers
 
     def _throttle(self) -> None:
         time.sleep(random.uniform(1.0, 3.0))
@@ -93,15 +38,12 @@ class BaseScraper(ABC):
         self,
         url: str,
         params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
     ) -> Response | None:
         self._throttle()
-        request_headers = self._build_headers(extra_headers=headers)
         try:
             response = self.session.get(
                 url,
                 params=params,
-                headers=request_headers,
                 timeout=self.timeout,
             )
             response.raise_for_status()
@@ -120,9 +62,8 @@ class BaseScraper(ABC):
         self,
         url: str,
         params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
     ) -> BeautifulSoup | None:
-        response = self.get(url=url, params=params, headers=headers)
+        response = self.get(url=url, params=params)
         if response is None:
             return None
         try:

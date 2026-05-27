@@ -7,8 +7,8 @@ certifi==2026.5.20
 cffi==2.0.0
 charset-normalizer==3.4.7
 click==8.4.1
-cloudscraper==1.2.71
 cryptography==48.0.0
+curl_cffi==0.15.0
 deprecation==2.1.0
 fsspec==2026.4.0
 h11==0.16.0
