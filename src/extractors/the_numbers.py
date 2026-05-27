@@ -22,7 +22,7 @@ from src.transformers.cleaner import (
 class TheNumbersScraper(BaseScraper):
     OFFSET_STEP = 100
     FIRST_OFFSET = 1
-    BASE_SITE_URL = "https://www.the-numbers.com"
+    BASE_SITE_URL = "https://web.archive.org"
     TARGET_COLUMNS = [
         "title",
         "release_date",
@@ -87,7 +87,7 @@ class TheNumbersScraper(BaseScraper):
 
             parsed_tables = []
             for table in html_tables:
-                parsed_tables.extend(pd.read_html(StringIO(str(table))))
+                parsed_tables.extend(pd.read_html(StringIO(str(table)), flavor="lxml"))
 
             return self._select_budget_table(parsed_tables)
         except Exception as exc:
@@ -149,7 +149,7 @@ class TheNumbersScraper(BaseScraper):
                         .reset_index(drop=True)
                     )
 
-                df_data = pd.read_html(StringIO(str(budget_table)))[0]
+                df_data = pd.read_html(StringIO(str(budget_table)), flavor="lxml")[0]
                 page_df = self._normalize_columns(df_data)
                 if "Movie" in page_df.columns:
                     page_df.loc[:, "Movie"] = (
@@ -259,7 +259,7 @@ class TheNumbersScraper(BaseScraper):
             if daily_table is None:
                 return result
 
-            daily_df = pd.read_html(StringIO(str(daily_table)))[0]
+            daily_df = pd.read_html(StringIO(str(daily_table)), flavor="lxml")[0]
             daily_df = self._normalize_columns(daily_df)
             column_index = pd.Index(daily_df.columns.astype(str))
             normalized_columns = column_index.str.replace(r"\s+", "", regex=True).str.lower()
