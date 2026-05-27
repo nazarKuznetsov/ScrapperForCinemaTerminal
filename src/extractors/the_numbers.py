@@ -122,11 +122,19 @@ class TheNumbersScraper(BaseScraper):
 
                 link_rows: list[dict[str, str]] = []
                 for row in budget_table.find_all("tr"):
-                    a_tag = row.find("a", href=True)
-                    if a_tag is None:
+                    anchor_tags = row.find_all("a", href=True)
+                    movie_anchor = next(
+                        (
+                            anchor
+                            for anchor in anchor_tags
+                            if "/movie/" in anchor.get("href", "")
+                        ),
+                        None,
+                    )
+                    if movie_anchor is None:
                         continue
-                    title = a_tag.get_text(" ", strip=True)
-                    href = a_tag.get("href", "").strip()
+                    title = movie_anchor.get_text(" ", strip=True)
+                    href = movie_anchor.get("href", "").strip()
                     if not title or not href:
                         continue
                     link_rows.append(
