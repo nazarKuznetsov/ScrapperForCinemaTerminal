@@ -1,14 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import random
 import re
-import time
 from io import StringIO
 from urllib.parse import urljoin
 
 import pandas as pd
 from bs4 import BeautifulSoup, Tag
-from requests import Response
+from curl_cffi.requests import Response
 
 from src.extractors.base_scraper import BaseScraper
 from src.transformers.cleaner import (
@@ -226,7 +226,7 @@ class TheNumbersScraper(BaseScraper):
 
         return tables[0]
 
-    def _fetch_movie_daily_gross(self, url: str) -> dict:
+    async def _fetch_movie_daily_gross(self, url: str) -> dict:
         result = {
             "source_url": url,
             "thursday_preview": pd.NA,
@@ -242,8 +242,8 @@ class TheNumbersScraper(BaseScraper):
         full_url = urljoin(self.BASE_SITE_URL, url.strip())
 
         try:
-            time.sleep(random.uniform(1, 3))
-            response = self.get(full_url)
+            await asyncio.sleep(random.uniform(1, 3))
+            response = await self.get_async(full_url)
             if response is None:
                 return result
 
@@ -343,10 +343,27 @@ class TheNumbersScraper(BaseScraper):
             return enriched
 
         total_urls = len(unique_urls)
-        gross_records: list[dict] = []
-        for index, source_url in enumerate(unique_urls, start=1):
-            self.logger.info("Fetching data for %s/%s movies...", index, total_urls)
-            gross_records.append(self._fetch_movie_daily_gross(source_url))
+        self.logger.info(
+            "Starting async daily gross enrichment for %s movies (concurrency=%s).",
+            total_urls,
+            10,
+        )
+
+        async def _collect_gross_records(urls: list[str]) -> list[dict]:
+            semaphore = asyncio.Semaphore(10)
+
+            async def _fetch_with_limit(index: int, source_url: str) -> dict:
+                async with semaphore:
+                    self.logger.info("Fetching data for %s/%s movies...", index, total_urls)
+                    return await self._fetch_movie_daily_gross(source_url)
+
+            tasks = [
+                asyncio.create_task(_fetch_with_limit(index, source_url))
+                for index, source_url in enumerate(urls, start=1)
+            ]
+            return await asyncio.gather(*tasks)
+
+        gross_records = asyncio.run(_collect_gross_records(unique_urls))
 
         gross_df = pd.DataFrame(gross_records)
         if gross_df.empty:

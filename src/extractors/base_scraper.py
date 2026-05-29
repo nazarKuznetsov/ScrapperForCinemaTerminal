@@ -6,10 +6,9 @@ import time
 from abc import ABC, abstractmethod
 from typing import Any
 
-import cloudscraper
-import requests
+from curl_cffi import requests
+from curl_cffi.requests import AsyncSession, Response
 from bs4 import BeautifulSoup
-from requests import Response
 
 
 class BaseScraper(ABC):
@@ -23,13 +22,7 @@ class BaseScraper(ABC):
         _ = (max_retries, backoff_factor, user_agents)
         self.logger = logging.getLogger(self.__class__.__name__)
         self.timeout = timeout
-        self.session = cloudscraper.create_scraper(
-            browser={
-                "browser": "chrome",
-                "platform": "darwin",
-                "desktop": True,
-            }
-        )
+        self.session = requests.Session(impersonate="chrome")
 
     def _throttle(self) -> None:
         time.sleep(random.uniform(1.0, 3.0))
@@ -49,13 +42,19 @@ class BaseScraper(ABC):
             response.raise_for_status()
             self.logger.info("GET request succeeded: %s [%s]", url, response.status_code)
             return response
-        except requests.exceptions.HTTPError as exc:
-            status_code = exc.response.status_code if exc.response is not None else "unknown"
-            self.logger.error("HTTP error for %s [status=%s]: %s", url, status_code, exc)
-        except requests.exceptions.Timeout as exc:
-            self.logger.error("Timeout for %s: %s", url, exc)
-        except requests.exceptions.RequestException as exc:
-            self.logger.error("Request exception for %s: %s", url, exc)
+        except Exception as exc:
+            self.logger.error("Network error for %s: %s", url, exc)
+        return None
+
+    async def get_async(self, url: str) -> Response | None:
+        try:
+            async with AsyncSession(impersonate="chrome110") as session:
+                response = await session.get(url, timeout=self.timeout)
+                response.raise_for_status()
+                self.logger.info("GET request succeeded: %s [%s]", url, response.status_code)
+                return response
+        except Exception as exc:
+            self.logger.error("Network error for %s: %s", url, exc)
         return None
 
     def get_soup(
