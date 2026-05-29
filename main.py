@@ -22,12 +22,13 @@ def main() -> None:
     rt_scraper = RottenTomatoesScraper()
 
     try:
+        max_pages = int(os.getenv("THE_NUMBERS_MAX_PAGES", "2"))
         base_url = os.getenv(
             "THE_NUMBERS_BUDGETS_URL",
             "https://web.archive.org/web/20240101000000/https://www.the-numbers.com/movie/budgets/all",
         )
         logger.info("Starting extract from The Numbers: %s", base_url)
-        budgets_df = scraper.fetch_budgets(base_url=base_url, max_pages=1)
+        budgets_df = scraper.fetch_budgets(base_url=base_url, max_pages=max_pages)
 
         logger.info("Starting enrichment with daily grosses.")
         final_df = scraper.enrich_with_daily_gross(budgets_df)
@@ -36,6 +37,8 @@ def main() -> None:
         final_df = rt_scraper.enrich_with_rt_scores(final_df)
 
         logger.info("Rows prepared for upload: %s", len(final_df))
+        logger.info("Deduplicating rows before upload...")
+        final_df = final_df.drop_duplicates(subset=["title", "release_date"], keep="last")
 
         supabase_client = SupabaseClient()
         upserted_rows = supabase_client.upsert_movies(final_df)
