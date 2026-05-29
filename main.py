@@ -3,7 +3,7 @@ import os
 
 from dotenv import load_dotenv
 
-from src.extractors.the_numbers import TheNumbersScraper
+from src.extractors import RottenTomatoesScraper, TheNumbersScraper
 from src.loaders.supabase_client import SupabaseClient
 
 
@@ -19,6 +19,7 @@ def main() -> None:
     configure_logging()
     logger = logging.getLogger("pipeline")
     scraper = TheNumbersScraper()
+    rt_scraper = RottenTomatoesScraper()
 
     try:
         base_url = os.getenv(
@@ -30,6 +31,10 @@ def main() -> None:
 
         logger.info("Starting enrichment with daily grosses.")
         final_df = scraper.enrich_with_daily_gross(budgets_df)
+
+        logger.info("Starting enrichment with Rotten Tomatoes audience scores.")
+        final_df = rt_scraper.enrich_with_rt_scores(final_df)
+
         logger.info("Rows prepared for upload: %s", len(final_df))
 
         supabase_client = SupabaseClient()
@@ -40,6 +45,7 @@ def main() -> None:
         raise
     finally:
         scraper.close()
+        rt_scraper.close()
 
 
 if __name__ == "__main__":
