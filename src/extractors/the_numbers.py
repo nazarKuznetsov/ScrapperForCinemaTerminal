@@ -279,10 +279,10 @@ class TheNumbersScraper(BaseScraper):
 
             normalized_daily_df = daily_df.loc[:, [date_candidates[0], gross_candidates[0]]].copy()
             normalized_daily_df.columns = ["date", "gross"]
-            normalized_daily_df.loc[:, "date"] = pd.to_datetime(
+            normalized_daily_df["date"] = pd.to_datetime(
                 normalized_daily_df.loc[:, "date"], errors="coerce"
             )
-            normalized_daily_df.loc[:, "gross"] = pd.to_numeric(
+            normalized_daily_df["gross"] = pd.to_numeric(
                 normalized_daily_df.loc[:, "gross"]
                 .astype("string")
                 .replace({r"[$,]": "", r"\s+": ""}, regex=True)
@@ -296,7 +296,7 @@ class TheNumbersScraper(BaseScraper):
                 return result
 
             first_days = normalized_daily_df.head(5).copy()
-            first_days.loc[:, "weekday"] = first_days.loc[:, "date"].dt.day_name()
+            first_days["weekday"] = first_days.loc[:, "date"].dt.day_name()
 
             weekday_map = {
                 "Thursday": "thursday_preview",
@@ -463,12 +463,14 @@ class TheNumbersScraper(BaseScraper):
             transformed = transformed.drop(columns=["production_budget"])
 
         transformed = transformed.reindex(columns=self.TARGET_COLUMNS)
-        transformed.loc[
-            :, ["title", "genre", "budget_tier", "cinemascore", "source_url"]
+        transformed[
+            ["title", "genre", "budget_tier", "cinemascore", "source_url"]
         ] = transformed.loc[
             :, ["title", "genre", "budget_tier", "cinemascore", "source_url"]
         ].apply(lambda col: col.astype("string"))
-        transformed.loc[:, "release_date"] = pd.to_datetime(
+        transformed["release_date"] = pd.to_datetime(
             transformed.loc[:, "release_date"], errors="coerce"
         )
+        transformed["is_long_weekend"] = 0
+        transformed["is_long_weekend"] = transformed["is_long_weekend"].astype(int)
         return transformed

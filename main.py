@@ -23,7 +23,7 @@ def main() -> None:
     try:
         base_url = os.getenv(
             "THE_NUMBERS_BUDGETS_URL",
-            "https://www.the-numbers.com/movie/budgets/all",
+            "https://web.archive.org/web/20240101000000/https://www.the-numbers.com/movie/budgets/all",
         )
         logger.info("Starting extract from The Numbers: %s", base_url)
         budgets_df = scraper.fetch_budgets(base_url=base_url, max_pages=1)
