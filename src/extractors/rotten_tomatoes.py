@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -101,6 +102,45 @@ class RottenTomatoesScraper(BaseScraper):
 
         return pd.NA
 
+    async def _fetch_single_movie_rt_score(
+        self,
+        row: dict[str, Any],
+        semaphore: asyncio.Semaphore,
+    ) -> dict[str, Any]:
+        async with semaphore:
+            title = row.get("title")
+            raw_release_date = row.get("release_date")
+            release_date = pd.to_datetime(raw_release_date, errors="coerce")
+            candidate_urls = self._generate_rt_urls(title=title, release_date=release_date)
+
+            audience_score: int | pd._libs.missing.NAType = pd.NA
+            for candidate_url in candidate_urls:
+                response = await self.get_async(candidate_url)
+                if response is None or response.status_code != 200:
+                    continue
+
+                parsed_score = self.parse(response)
+                if pd.notna(parsed_score):
+                    audience_score = parsed_score
+                    break
+
+            return {
+                "title": title,
+                "release_date": raw_release_date,
+                "rt_audience": audience_score,
+            }
+
+    async def _process_all_movies(self, unique_movies: pd.DataFrame) -> list[dict[str, Any]]:
+        semaphore = asyncio.Semaphore(15)
+        movie_records = unique_movies.to_dict(orient="records")
+        tasks = [
+            self._fetch_single_movie_rt_score(row=movie_row, semaphore=semaphore)
+            for movie_row in movie_records
+        ]
+        score_records = await asyncio.gather(*tasks)
+        self.logger.info("Finished fetching RT scores.")
+        return score_records
+
     def enrich_with_rt_scores(self, df: pd.DataFrame) -> pd.DataFrame:
         if df.empty:
             self.logger.info("Input DataFrame is empty. Skipping RT enrichment.")
@@ -119,34 +159,7 @@ class RottenTomatoesScraper(BaseScraper):
             return enriched
 
         unique_movies = enriched.loc[:, required_columns].drop_duplicates().reset_index(drop=True)
-        total_movies = len(unique_movies)
-        score_records: list[dict[str, Any]] = []
-
-        for index, row in unique_movies.iterrows():
-            self.logger.info("Fetching RT scores: %s/%s...", index + 1, total_movies)
-
-            title = row["title"]
-            release_date = pd.to_datetime(row["release_date"], errors="coerce")
-            candidate_urls = self._generate_rt_urls(title=title, release_date=release_date)
-
-            audience_score: int | pd._libs.missing.NAType = pd.NA
-            for candidate_url in candidate_urls:
-                response = self.get(candidate_url)
-                if response is None:
-                    continue
-
-                parsed_score = self.parse(response)
-                if pd.notna(parsed_score):
-                    audience_score = parsed_score
-                    break
-
-            score_records.append(
-                {
-                    "title": title,
-                    "release_date": row["release_date"],
-                    "rt_audience": audience_score,
-                }
-            )
+        score_records = asyncio.run(self._process_all_movies(unique_movies))
 
         scores_df = pd.DataFrame(score_records)
         merged = enriched.merge(scores_df, on=["title", "release_date"], how="left", suffixes=("", "_rt"))

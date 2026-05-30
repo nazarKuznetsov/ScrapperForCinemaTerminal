@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 
+import numpy as np
 import pandas as pd
 from dotenv import load_dotenv
 from supabase import Client, create_client
@@ -30,7 +31,16 @@ class SupabaseClient:
             self.logger.info("No rows to upsert. DataFrame is empty.")
             return 0
 
-        payload = df.astype(object).where(df.notna(), None).to_dict(orient="records")
+        df_to_upload = df.copy()
+        if "release_date" in df_to_upload.columns:
+            df_to_upload["release_date"] = pd.to_datetime(
+                df_to_upload["release_date"], errors="coerce"
+            ).dt.strftime("%Y-%m-%d")
+
+        df_to_upload = df_to_upload.replace({np.nan: None, pd.NA: None})
+        df_to_upload = df_to_upload.astype(object).where(df_to_upload.notna(), None)
+
+        payload = df_to_upload.to_dict(orient="records")
         total_upserted = 0
 
         for start in range(0, len(payload), self.batch_size):

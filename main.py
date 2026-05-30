@@ -3,7 +3,11 @@ import os
 
 from dotenv import load_dotenv
 
-from src.extractors import RottenTomatoesScraper, TheNumbersScraper
+from src.extractors import (
+    RottenTomatoesScraper,
+    TheNumbersScraper,
+    WikipediaCinemaScoreScraper,
+)
 from src.loaders.supabase_client import SupabaseClient
 
 
@@ -20,6 +24,7 @@ def main() -> None:
     logger = logging.getLogger("pipeline")
     scraper = TheNumbersScraper()
     rt_scraper = RottenTomatoesScraper()
+    wiki_cs_scraper = WikipediaCinemaScoreScraper()
 
     try:
         max_pages = int(os.getenv("THE_NUMBERS_MAX_PAGES", "2"))
@@ -36,6 +41,9 @@ def main() -> None:
         logger.info("Starting enrichment with Rotten Tomatoes audience scores.")
         final_df = rt_scraper.enrich_with_rt_scores(final_df)
 
+        logger.info("Starting enrichment with Wikipedia CinemaScore grades.")
+        final_df = wiki_cs_scraper.enrich_with_cinemascores(final_df)
+
         logger.info("Rows prepared for upload: %s", len(final_df))
         logger.info("Deduplicating rows before upload...")
         final_df = final_df.drop_duplicates(subset=["title", "release_date"], keep="last")
@@ -49,6 +57,7 @@ def main() -> None:
     finally:
         scraper.close()
         rt_scraper.close()
+        wiki_cs_scraper.close()
 
 
 if __name__ == "__main__":

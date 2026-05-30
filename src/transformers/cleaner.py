@@ -2,56 +2,151 @@ from __future__ import annotations
 
 import logging
 
+import holidays
 import pandas as pd
 
 
-BUDGET_LOW_THRESHOLD = 30_000_000
-BUDGET_MID_THRESHOLD = 100_000_000
-_BUDGET_EPSILON = 1e-9
-BUDGET_BINS = [
-    float("-inf"),
-    BUDGET_LOW_THRESHOLD,
-    BUDGET_MID_THRESHOLD + _BUDGET_EPSILON,
-    float("inf"),
-]
-BUDGET_LABELS = ["Low", "Mid", "High"]
+BUDGET_MID_THRESHOLD = 30_000_000
+BUDGET_HIGH_THRESHOLD = 100_000_000
+BUDGET_THEATERS_MID_THRESHOLD = 2_000
+BUDGET_THEATERS_HIGH_THRESHOLD = 3_500
+TRUE_FRIDAY_METHOD_NOT_COMPUTABLE = "not_computable"
+TRUE_FRIDAY_METHOD_REPORTED_PREVIEW_SUBTRACTED = "reported_preview_subtracted"
+TRUE_FRIDAY_METHOD_FRIDAY_AS_REPORTED = "friday_as_reported_no_preview_available"
 
 
 def categorize_budget(df: pd.DataFrame, col_name: str) -> pd.DataFrame:
     categorized = df.copy()
-    if categorized.empty or col_name not in categorized.columns:
+    if categorized.empty:
         return categorized
 
-    budget_values = pd.to_numeric(categorized.loc[:, col_name], errors="coerce")
-    categorized["budget_tier"] = pd.cut(
-        budget_values,
-        bins=BUDGET_BINS,
-        labels=BUDGET_LABELS,
-        include_lowest=True,
-        right=False,
-    ).astype("string")
+    budget_values = (
+        pd.to_numeric(categorized.loc[:, col_name], errors="coerce")
+        if col_name in categorized.columns
+        else pd.Series(pd.NA, index=categorized.index, dtype="Float64")
+    )
+    theater_values = (
+        pd.to_numeric(categorized.loc[:, "theaters"], errors="coerce")
+        if "theaters" in categorized.columns
+        else pd.Series(pd.NA, index=categorized.index, dtype="Float64")
+    )
+
+    has_budget = budget_values.notna()
+    no_budget = ~has_budget
+
+    budget_tier = pd.Series("Low", index=categorized.index, dtype="string")
+    budget_tier = budget_tier.mask(
+        has_budget & budget_values.ge(BUDGET_HIGH_THRESHOLD),
+        "High",
+    )
+    budget_tier = budget_tier.mask(
+        has_budget
+        & budget_values.ge(BUDGET_MID_THRESHOLD)
+        & budget_values.lt(BUDGET_HIGH_THRESHOLD),
+        "Mid",
+    )
+    budget_tier = budget_tier.mask(
+        no_budget & theater_values.gt(BUDGET_THEATERS_HIGH_THRESHOLD),
+        "High",
+    )
+    budget_tier = budget_tier.mask(
+        no_budget
+        & theater_values.gt(BUDGET_THEATERS_MID_THRESHOLD)
+        & theater_values.le(BUDGET_THEATERS_HIGH_THRESHOLD),
+        "Mid",
+    )
+
+    categorized["budget_tier"] = budget_tier
     return categorized
+
+
+def calculate_is_long_weekend(df: pd.DataFrame) -> pd.DataFrame:
+    calculated = df.copy()
+    if calculated.empty:
+        calculated["is_long_weekend"] = pd.Series(dtype="int64")
+        return calculated
+
+    release_dates = (
+        pd.to_datetime(
+            calculated.loc[:, "release_date"],
+            errors="coerce",
+            format="mixed",
+        ).dt.normalize()
+        if "release_date" in calculated.columns
+        else pd.Series(pd.NaT, index=calculated.index, dtype="datetime64[ns]")
+    )
+    valid_years = release_dates.dropna().dt.year.astype(int).unique().tolist()
+    us_holidays = holidays.US(years=valid_years)
+    holiday_dates = pd.to_datetime(pd.Index(us_holidays.keys()))
+
+    release_month = release_dates.dt.month
+    release_day = release_dates.dt.day
+    winter_anomaly_mask = (
+        (release_month.eq(12) & release_day.ge(18))
+        | (release_month.eq(1) & release_day.le(1))
+    )
+    holiday_window_mask = (
+        (release_dates + pd.Timedelta(days=3)).isin(holiday_dates)
+        | release_dates.isin(holiday_dates)
+        | (release_dates - pd.Timedelta(days=1)).isin(holiday_dates)
+    )
+
+    calculated["is_long_weekend"] = (
+        release_dates.notna() & (winter_anomaly_mask | holiday_window_mask)
+    ).astype(int)
+    return calculated
 
 
 def calculate_true_friday(df: pd.DataFrame) -> pd.DataFrame:
     calculated = df.copy()
-    required_columns = {"friday_gross", "thursday_preview"}
-    if calculated.empty or not required_columns.issubset(calculated.columns):
-        return calculated
 
-    friday_gross = pd.to_numeric(calculated.loc[:, "friday_gross"], errors="coerce")
-    thursday_preview = pd.to_numeric(calculated.loc[:, "thursday_preview"], errors="coerce")
-    can_calculate = friday_gross.notna() & thursday_preview.notna()
-
-    existing_true_friday = (
-        pd.to_numeric(calculated.loc[:, "true_friday"], errors="coerce")
-        if "true_friday" in calculated.columns
+    friday_gross = (
+        pd.to_numeric(calculated.loc[:, "friday_gross"], errors="coerce")
+        if "friday_gross" in calculated.columns
         else pd.Series(pd.NA, index=calculated.index, dtype="Float64")
     )
-    calculated["true_friday"] = (friday_gross - thursday_preview).where(
-        can_calculate, existing_true_friday
+    thursday_preview = (
+        pd.to_numeric(calculated.loc[:, "thursday_preview"], errors="coerce")
+        if "thursday_preview" in calculated.columns
+        else pd.Series(pd.NA, index=calculated.index, dtype="Float64")
+    )
+
+    has_friday = pd.notna(friday_gross)
+    has_thursday = pd.notna(thursday_preview)
+    preview_subtracted_mask = has_friday & has_thursday
+    friday_as_reported_mask = has_friday & ~has_thursday
+
+    calculated["true_friday"] = pd.Series(pd.NA, index=calculated.index, dtype="Float64")
+    calculated["adjusted_friday_for_model"] = pd.Series(
+        pd.NA, index=calculated.index, dtype="Float64"
+    )
+    calculated["true_friday_method"] = pd.Series(
+        TRUE_FRIDAY_METHOD_NOT_COMPUTABLE,
+        index=calculated.index,
+        dtype="string",
+    )
+
+    true_friday_values = friday_gross - thursday_preview
+    calculated["true_friday"] = calculated["true_friday"].mask(
+        preview_subtracted_mask, true_friday_values
+    )
+    calculated["adjusted_friday_for_model"] = calculated[
+        "adjusted_friday_for_model"
+    ].mask(preview_subtracted_mask, true_friday_values)
+    calculated["adjusted_friday_for_model"] = calculated[
+        "adjusted_friday_for_model"
+    ].mask(friday_as_reported_mask, friday_gross)
+    calculated["true_friday_method"] = calculated["true_friday_method"].mask(
+        preview_subtracted_mask, TRUE_FRIDAY_METHOD_REPORTED_PREVIEW_SUBTRACTED
+    )
+    calculated["true_friday_method"] = calculated["true_friday_method"].mask(
+        friday_as_reported_mask, TRUE_FRIDAY_METHOD_FRIDAY_AS_REPORTED
     )
     return calculated
+
+
+def calculate_adjusted_friday_for_model(df: pd.DataFrame) -> pd.DataFrame:
+    return calculate_true_friday(df)
 
 
 def apply_qa_filters(df: pd.DataFrame) -> pd.DataFrame:
@@ -97,8 +192,16 @@ class MovieDataCleaner:
                 "opening_weekend_total",
             ]
         )
-        self.integer_columns = pd.Index(integer_columns if integer_columns is not None else ["rt_audience"])
-        self.float_columns = pd.Index(float_columns if float_columns is not None else ["cs_val"])
+        self.integer_columns = pd.Index(
+            integer_columns
+            if integer_columns is not None
+            else ["rt_audience", "theaters", "is_long_weekend"]
+        )
+        self.float_columns = pd.Index(
+            float_columns
+            if float_columns is not None
+            else ["cs_val", "adjusted_friday_for_model"]
+        )
         self.date_columns = pd.Index(date_columns if date_columns is not None else ["release_date"])
 
     def clean(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -175,9 +278,12 @@ class MovieDataCleaner:
         if target_columns.empty:
             return df
 
-        parsed_dates = df.loc[:, target_columns].apply(pd.to_datetime, errors="coerce")
         for column_name in target_columns:
-            df[column_name] = parsed_dates[column_name]
+            df[column_name] = pd.to_datetime(
+                df.loc[:, column_name],
+                errors="coerce",
+                format="mixed",
+            )
         return df
 
     def _normalize_known_text_fields(self, df: pd.DataFrame) -> pd.DataFrame:
